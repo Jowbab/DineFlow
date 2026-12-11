@@ -1,4 +1,5 @@
 import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'admin_home.dart';
@@ -10,21 +11,32 @@ import 'firebase_config.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  if (!FirebaseConfig.isConfigured) {
+  final useNativeAndroidConfig =
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+  if (!FirebaseConfig.isConfigured && !useNativeAndroidConfig) {
     runApp(const DineFlowApp());
     return;
   }
   try {
-    await Firebase.initializeApp(options: FirebaseConfig.options);
-    runApp(const DineFlowApp());
+    if (FirebaseConfig.isConfigured) {
+      await Firebase.initializeApp(options: FirebaseConfig.options);
+    } else {
+      await Firebase.initializeApp();
+    }
+    runApp(const DineFlowApp(firebaseInitialized: true));
   } on FirebaseException catch (error) {
     runApp(DineFlowApp(initializationError: error.message ?? error.code));
   }
 }
 
 class DineFlowApp extends StatelessWidget {
-  const DineFlowApp({super.key, this.initializationError});
+  const DineFlowApp({
+    super.key,
+    this.firebaseInitialized = false,
+    this.initializationError,
+  });
 
+  final bool firebaseInitialized;
   final String? initializationError;
 
   @override
@@ -62,11 +74,15 @@ class DineFlowApp extends StatelessWidget {
           ),
         ),
       ),
-      home: initializationError != null
-          ? FirebaseSetupScreen(error: initializationError!)
-          : FirebaseConfig.isConfigured
+      home: firebaseInitialized && initializationError == null
           ? const AuthGate()
-          : const FirebaseSetupScreen(),
+          : AuthScreen(
+              initializationError:
+                  initializationError ??
+                  (FirebaseConfig.isConfigured
+                      ? null
+                      : 'Firebase is not configured. Sign-in and registration are unavailable.'),
+            ),
     );
   }
 }
@@ -103,51 +119,6 @@ class AuthGate extends StatelessWidget {
           },
         );
       },
-    );
-  }
-}
-
-class FirebaseSetupScreen extends StatelessWidget {
-  const FirebaseSetupScreen({super.key, this.error});
-
-  final String? error;
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 520),
-          child: Padding(
-            padding: const EdgeInsets.all(28),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Icon(Icons.restaurant_menu, size: 40, color: olive),
-                const SizedBox(height: 18),
-                Text(
-                  error == null
-                      ? 'Connect your Firebase project'
-                      : 'Firebase setup error',
-                  style: Theme.of(context).textTheme.headlineSmall
-                      ?.copyWith(color: ink, fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  error ??
-                      'Pass your Firebase project values with --dart-define. '
-                          'See README.md for setup and Firestore rules.',
-                ),
-                if (error != null) ...[
-                  const SizedBox(height: 12),
-                  SelectableText(error!),
-                ],
-              ],
-            ),
-          ),
-        ),
-      ),
     );
   }
 }

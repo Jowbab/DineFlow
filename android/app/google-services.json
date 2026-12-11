@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "608532837325",
+    "project_id": "dineflow-d0bd4",
+    "storage_bucket": "dineflow-d0bd4.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:608532837325:android:9dafe66d87b28df3758a84",
+        "android_client_info": {
+          "package_name": "com.example.dineflow"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAQaFy_RnfF6C_kYSuMKKKo30taJn1khgs"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

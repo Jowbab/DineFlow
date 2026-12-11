@@ -5,7 +5,9 @@ import 'app_theme.dart';
 import 'dineflow_repository.dart';
 
 class AuthScreen extends StatefulWidget {
-  const AuthScreen({super.key});
+  const AuthScreen({super.key, this.initializationError});
+
+  final String? initializationError;
 
   @override
   State<AuthScreen> createState() => _AuthScreenState();
@@ -22,6 +24,12 @@ class _AuthScreenState extends State<AuthScreen> {
   String? _error;
 
   @override
+  void initState() {
+    super.initState();
+    _error = widget.initializationError;
+  }
+
+  @override
   void dispose() {
     _nameController.dispose();
     _emailController.dispose();
@@ -35,8 +43,8 @@ class _AuthScreenState extends State<AuthScreen> {
       _isBusy = true;
       _error = null;
     });
-    final repository = DineFlowRepository();
     try {
+      final repository = DineFlowRepository();
       if (_isRegistering) {
         await repository.register(
           name: _nameController.text,
