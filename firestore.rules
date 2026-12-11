@@ -1,0 +1,92 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return signedIn() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    match /admins/{uid} {
+      allow read: if signedIn() && request.auth.uid == uid;
+      allow write: if false;
+    }
+
+    match /users/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow create, update: if signedIn() &&
+        request.auth.uid == uid &&
+        request.resource.data.keys().hasOnly(['name', 'email', 'createdAt']) &&
+        request.resource.data.keys().hasAll(['name', 'email']) &&
+        request.resource.data.name is string &&
+        request.resource.data.email is string;
+      allow delete: if false;
+    }
+
+    match /foods/{foodId} {
+      allow read: if signedIn();
+      allow create, update: if isAdmin() &&
+        request.resource.data.keys().hasOnly([
+          'name', 'restaurant', 'category', 'description',
+          'price', 'imageUrl', 'available'
+        ]) &&
+        request.resource.data.keys().hasAll([
+          'name', 'restaurant', 'category', 'price', 'available'
+        ]) &&
+        request.resource.data.name is string &&
+        request.resource.data.restaurant in ['Mix & Brew', 'Sabrinitea', 'CoffeeTalk'] &&
+        request.resource.data.category is string &&
+        request.resource.data.price is number &&
+        request.resource.data.price > 0 &&
+        request.resource.data.available is bool;
+      allow delete: if isAdmin();
+    }
+
+    match /categories/{categoryId} {
+      allow read: if signedIn();
+      allow create, update: if isAdmin() &&
+        request.resource.data.keys().hasOnly(['name', 'updatedAt']) &&
+        request.resource.data.name is string;
+      allow delete: if isAdmin();
+    }
+
+    match /orders/{orderId} {
+      allow read: if signedIn() &&
+        (resource.data.customerId == request.auth.uid || isAdmin());
+      allow create: if signedIn() &&
+        request.resource.data.customerId == request.auth.uid &&
+        request.resource.data.keys().hasOnly([
+          'customerId', 'customerName', 'customerEmail', 'items',
+          'restaurant', 'paymentMethod', 'paymentStatus', 'status',
+          'total', 'createdAt', 'updatedAt'
+        ]) &&
+        request.resource.data.keys().hasAll([
+          'customerId', 'customerName', 'items', 'restaurant',
+          'paymentMethod', 'paymentStatus', 'status', 'total',
+          'createdAt', 'updatedAt'
+        ]) &&
+        request.resource.data.items is list &&
+        request.resource.data.items.size() > 0 &&
+        request.resource.data.items.size() <= 30 &&
+        request.resource.data.restaurant in ['Mix & Brew', 'Sabrinitea', 'CoffeeTalk'] &&
+        request.resource.data.paymentMethod in ['Cash', 'Card', 'E-wallet'] &&
+        request.resource.data.paymentStatus == 'Unpaid' &&
+        request.resource.data.status == 'Pending' &&
+        request.resource.data.total is number &&
+        request.resource.data.total > 0 &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.updatedAt == request.time;
+      allow update: if isAdmin() &&
+        request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['status', 'updatedAt']) &&
+        request.resource.data.status in [
+          'Pending', 'Accepted', 'Rejected', 'Preparing', 'Ready', 'Completed'
+        ] &&
+        request.resource.data.updatedAt == request.time;
+      allow delete: if false;
+    }
+  }
+}

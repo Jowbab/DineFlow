@@ -1,0 +1,817 @@
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'app_theme.dart';
+import 'dineflow_repository.dart';
+import 'models.dart';
+import 'order_status_chip.dart';
+import 'receipt.dart';
+
+class AdminHome extends StatefulWidget {
+  const AdminHome({super.key, required this.repository, required this.user});
+
+  final DineFlowRepository repository;
+  final User user;
+
+  @override
+  State<AdminHome> createState() => _AdminHomeState();
+}
+
+class _AdminHomeState extends State<AdminHome> {
+  int _tabIndex = 0;
+  static const _titles = ['Overview', 'Food menu', 'Orders', 'Sales'];
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      title: Text(
+        _titles[_tabIndex],
+        style: const TextStyle(fontWeight: FontWeight.w700),
+      ),
+      actions: [
+        IconButton(
+          tooltip: 'Sign out',
+          onPressed: widget.repository.signOut,
+          icon: const Icon(Icons.logout),
+        ),
+      ],
+    ),
+    body: IndexedStack(
+      index: _tabIndex,
+      children: [_overview(), _menu(), _orders(), _sales()],
+    ),
+    floatingActionButton: _tabIndex == 1
+        ? FloatingActionButton.extended(
+            onPressed: () => _editFood(),
+            icon: const Icon(Icons.add),
+            label: const Text('Add food'),
+          )
+        : null,
+    bottomNavigationBar: NavigationBar(
+      selectedIndex: _tabIndex,
+      onDestinationSelected: (index) => setState(() => _tabIndex = index),
+      destinations: const [
+        NavigationDestination(
+          icon: Icon(Icons.space_dashboard_outlined),
+          label: 'Home',
+        ),
+        NavigationDestination(icon: Icon(Icons.restaurant_menu), label: 'Menu'),
+        NavigationDestination(
+          icon: Icon(Icons.receipt_long_outlined),
+          label: 'Orders',
+        ),
+        NavigationDestination(
+          icon: Icon(Icons.bar_chart_outlined),
+          label: 'Sales',
+        ),
+      ],
+    ),
+  );
+
+  Widget _overview() => StreamBuilder<List<DineOrder>>(
+    stream: widget.repository.watchAllOrders(),
+    builder: (context, snapshot) {
+      if (snapshot.hasError) return _ErrorPanel('${snapshot.error}');
+      if (!snapshot.hasData) {
+        return const Center(child: CircularProgressIndicator());
+      }
+      final orders = snapshot.data!;
+      final pending = orders.where((order) => order.status == 'Pending').length;
+      final active = orders
+          .where(
+            (order) =>
+                ['Accepted', 'Preparing', 'Ready'].contains(order.status),
+          )
+          .length;
+      final completedSales = orders
+          .where((order) => order.status == 'Completed')
+          .fold<double>(0, (total, order) => total + order.total);
+      return ListView(
+        padding: const EdgeInsets.all(18),
+        children: [
+          Container(
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              color: const Color(0xFFE9EDDF),
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Text(
+              'Welcome back, ${widget.user.displayName ?? 'Admin'}',
+              style: Theme.of(context).textTheme.titleLarge
+                  ?.copyWith(fontWeight: FontWeight.w700),
+            ),
+          ),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              Expanded(
+                child: _MetricCard(label: 'New orders', value: '$pending'),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _MetricCard(label: 'In progress', value: '$active'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          _MetricCard(
+            label: 'Completed sales',
+            value: 'PHP ${completedSales.toStringAsFixed(2)}',
+            icon: Icons.payments_outlined,
+          ),
+          const SizedBox(height: 18),
+          Text(
+            'Recent orders',
+            style: Theme.of(context).textTheme.titleMedium
+                ?.copyWith(fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 8),
+          if (orders.isEmpty)
+            const _EmptyPanel(
+              title: 'No orders yet',
+              message: 'New customer orders will show up here.',
+            )
+          else
+            ...orders
+                .take(4)
+                .map(
+                  (order) => _AdminOrderCard(
+                    order: order,
+                    onStatus: (status) => _updateOrder(order, status),
+                    onReceipt: () => downloadReceipt(context, order),
+                  ),
+                ),
+        ],
+      );
+    },
+  );
+
+  Widget _menu() => StreamBuilder<List<FoodItem>>(
+    stream: widget.repository.watchFoods(),
+    builder: (context, snapshot) {
+      if (snapshot.hasError) return _ErrorPanel('${snapshot.error}');
+      if (!snapshot.hasData) {
+        return const Center(child: CircularProgressIndicator());
+      }
+      if (snapshot.data!.isEmpty) {
+        return const _EmptyPanel(
+          title: 'Your menu is empty',
+          message: 'Add food and drinks for your restaurant.',
+        );
+      }
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 90),
+        children: [
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              onPressed: _manageCategories,
+              icon: const Icon(Icons.category_outlined),
+              label: const Text('Manage categories'),
+            ),
+          ),
+          ...snapshot.data!.map(
+            (food) => Card(
+              child: ListTile(
+                leading: CircleAvatar(
+                  backgroundColor: const Color(0xFFE9EDDF),
+                  child: const Icon(Icons.fastfood_outlined, color: olive),
+                ),
+                title: Text(food.name),
+                subtitle: Text(
+                  '${food.restaurant} • ${food.category}\n'
+                  '${food.available ? 'Available' : 'Unavailable'}',
+                ),
+                isThreeLine: true,
+                trailing: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(
+                      'PHP ${food.price.toStringAsFixed(2)}',
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    PopupMenuButton<String>(
+                      padding: EdgeInsets.zero,
+                      onSelected: (value) {
+                        if (value == 'edit') _editFood(food);
+                        if (value == 'availability') {
+                          _setAvailability(food, !food.available);
+                        }
+                        if (value == 'delete') _deleteFood(food);
+                      },
+                      itemBuilder: (_) => [
+                        const PopupMenuItem(
+                          value: 'edit',
+                          child: Text('Edit details'),
+                        ),
+                        PopupMenuItem(
+                          value: 'availability',
+                          child: Text(
+                            food.available
+                                ? 'Mark unavailable'
+                                : 'Mark available',
+                          ),
+                        ),
+                        const PopupMenuItem(
+                          value: 'delete',
+                          child: Text('Delete'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      );
+    },
+  );
+
+  Widget _orders() => StreamBuilder<List<DineOrder>>(
+    stream: widget.repository.watchAllOrders(),
+    builder: (context, snapshot) {
+      if (snapshot.hasError) return _ErrorPanel('${snapshot.error}');
+      if (!snapshot.hasData) {
+        return const Center(child: CircularProgressIndicator());
+      }
+      if (snapshot.data!.isEmpty) {
+        return const _EmptyPanel(
+          title: 'No customer orders',
+          message: 'Orders will appear in this list as customers check out.',
+        );
+      }
+      return ListView(
+        padding: const EdgeInsets.all(16),
+        children: snapshot.data!
+            .map(
+              (order) => _AdminOrderCard(
+                order: order,
+                onStatus: (status) => _updateOrder(order, status),
+                onReceipt: () => downloadReceipt(context, order),
+              ),
+            )
+            .toList(),
+      );
+    },
+  );
+
+  Widget _sales() => StreamBuilder<List<DineOrder>>(
+    stream: widget.repository.watchAllOrders(),
+    builder: (context, snapshot) {
+      if (snapshot.hasError) return _ErrorPanel('${snapshot.error}');
+      if (!snapshot.hasData) {
+        return const Center(child: CircularProgressIndicator());
+      }
+      final orders = snapshot.data!;
+      final completed = orders
+          .where((order) => order.status == 'Completed')
+          .toList();
+      final today = DateTime.now();
+      final todaysSales = completed
+          .where(
+            (order) =>
+                order.createdAt?.year == today.year &&
+                order.createdAt?.month == today.month &&
+                order.createdAt?.day == today.day,
+          )
+          .fold<double>(0, (sum, order) => sum + order.total);
+      final totalSales = completed.fold<double>(
+        0,
+        (sum, order) => sum + order.total,
+      );
+      return ListView(
+        padding: const EdgeInsets.all(18),
+        children: [
+          _MetricCard(
+            label: "Today's completed sales",
+            value: 'PHP ${todaysSales.toStringAsFixed(2)}',
+            icon: Icons.today_outlined,
+          ),
+          const SizedBox(height: 10),
+          _MetricCard(
+            label: 'All completed sales',
+            value: 'PHP ${totalSales.toStringAsFixed(2)}',
+            icon: Icons.trending_up,
+          ),
+          const SizedBox(height: 20),
+          Text(
+            'Completed orders',
+            style: Theme.of(context).textTheme.titleMedium
+                ?.copyWith(fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 8),
+          if (completed.isEmpty)
+            const _EmptyPanel(
+              title: 'No sales to report',
+              message: 'Completed orders will be included in this report.',
+            )
+          else
+            ...completed.map(
+              (order) => _AdminOrderCard(
+                order: order,
+                onStatus: (_) {},
+                onReceipt: () => downloadReceipt(context, order),
+              ),
+            ),
+        ],
+      );
+    },
+  );
+
+  Future<void> _editFood([FoodItem? food]) async {
+    final name = TextEditingController(text: food?.name ?? '');
+    final description = TextEditingController(text: food?.description ?? '');
+    final price = TextEditingController(text: food?.price.toString() ?? '');
+    final image = TextEditingController(text: food?.imageUrl ?? '');
+    final category = TextEditingController(text: food?.category ?? '');
+    var restaurant = food?.restaurant ?? restaurants.first;
+    var available = food?.available ?? true;
+    final formKey = GlobalKey<FormState>();
+    final result = await showDialog<FoodItem>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: Text(food == null ? 'Add menu item' : 'Edit menu item'),
+          content: SizedBox(
+            width: 420,
+            child: Form(
+              key: formKey,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextFormField(
+                      controller: name,
+                      decoration: const InputDecoration(labelText: 'Item name'),
+                      validator: _required,
+                    ),
+                    const SizedBox(height: 10),
+                    DropdownButtonFormField<String>(
+                      initialValue: restaurant,
+                      decoration: const InputDecoration(
+                        labelText: 'Restaurant',
+                      ),
+                      items: restaurants
+                          .map(
+                            (item) => DropdownMenuItem(
+                              value: item,
+                              child: Text(item),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: (value) =>
+                          setDialogState(() => restaurant = value!),
+                    ),
+                    const SizedBox(height: 10),
+                    TextFormField(
+                      controller: category,
+                      decoration: const InputDecoration(
+                        labelText: 'Category (e.g. Coffee, Tea, Meals)',
+                      ),
+                      validator: _required,
+                    ),
+                    const SizedBox(height: 10),
+                    TextFormField(
+                      controller: price,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      decoration: const InputDecoration(
+                        labelText: 'Price (PHP)',
+                      ),
+                      validator: (value) {
+                        final amount = double.tryParse(value ?? '');
+                        return amount == null || amount <= 0
+                            ? 'Enter a price greater than zero.'
+                            : null;
+                      },
+                    ),
+                    const SizedBox(height: 10),
+                    TextFormField(
+                      controller: description,
+                      decoration: const InputDecoration(
+                        labelText: 'Description',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextFormField(
+                      controller: image,
+                      keyboardType: TextInputType.url,
+                      decoration: const InputDecoration(
+                        labelText: 'Image URL (optional)',
+                      ),
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Available to order'),
+                      value: available,
+                      onChanged: (value) =>
+                          setDialogState(() => available = value),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                if (!formKey.currentState!.validate()) return;
+                Navigator.pop(
+                  context,
+                  FoodItem(
+                    id: food?.id ?? '',
+                    name: name.text,
+                    restaurant: restaurant,
+                    category: category.text.trim(),
+                    description: description.text,
+                    price: double.parse(price.text),
+                    imageUrl: image.text,
+                    available: available,
+                  ),
+                );
+              },
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+    name.dispose();
+    description.dispose();
+    price.dispose();
+    image.dispose();
+    category.dispose();
+    if (result == null) return;
+    try {
+      await widget.repository.saveFood(result);
+      if (result.category.isNotEmpty) {
+        await widget.repository.saveCategory(result.category);
+      }
+    } on FirebaseException catch (error) {
+      _showMessage('Could not save menu item: ${error.message}');
+    }
+  }
+
+  Future<void> _manageCategories() async {
+    final newCategory = TextEditingController();
+    var categoriesFuture = widget.repository.getCategories();
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          title: const Text('Menu categories'),
+          content: SizedBox(
+            width: 380,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: newCategory,
+                        decoration: const InputDecoration(
+                          hintText: 'New category',
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Add category',
+                      onPressed: () async {
+                        final value = newCategory.text.trim();
+                        if (value.isEmpty) return;
+                        try {
+                          await widget.repository.saveCategory(value);
+                          newCategory.clear();
+                          if (dialogContext.mounted) {
+                            setDialogState(() {
+                              categoriesFuture = widget.repository
+                                  .getCategories();
+                            });
+                          }
+                        } on FirebaseException catch (error) {
+                          _showMessage(
+                            'Could not add category: ${error.message}',
+                          );
+                        }
+                      },
+                      icon: const Icon(Icons.add_circle, color: olive),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                FutureBuilder<List<String>>(
+                  future: categoriesFuture,
+                  builder: (context, snapshot) {
+                    if (snapshot.hasError) {
+                      return Text(
+                        'Could not load categories: ${snapshot.error}',
+                      );
+                    }
+                    if (!snapshot.hasData) {
+                      return const LinearProgressIndicator();
+                    }
+                    if (snapshot.data!.isEmpty) {
+                      return const Text('No categories yet.');
+                    }
+                    return ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 240),
+                      child: ListView(
+                        shrinkWrap: true,
+                        children: snapshot.data!
+                            .map(
+                              (category) => ListTile(
+                                dense: true,
+                                title: Text(category),
+                                trailing: IconButton(
+                                  tooltip: 'Delete category',
+                                  icon: const Icon(Icons.delete_outline),
+                                  onPressed: () async {
+                                    try {
+                                      await widget.repository.deleteCategory(
+                                        category,
+                                      );
+                                      if (dialogContext.mounted) {
+                                        setDialogState(() {
+                                          categoriesFuture = widget.repository
+                                              .getCategories();
+                                        });
+                                      }
+                                    } on FirebaseException catch (error) {
+                                      _showMessage(
+                                        'Could not delete category: ${error.message}',
+                                      );
+                                    } on StateError catch (error) {
+                                      _showMessage(error.message);
+                                    }
+                                  },
+                                ),
+                              ),
+                            )
+                            .toList(),
+                      ),
+                    );
+                  },
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Done'),
+            ),
+          ],
+        ),
+      ),
+    );
+    newCategory.dispose();
+  }
+
+  Future<void> _setAvailability(FoodItem food, bool available) async {
+    try {
+      await widget.repository.saveFood(
+        FoodItem(
+          id: food.id,
+          name: food.name,
+          restaurant: food.restaurant,
+          category: food.category,
+          description: food.description,
+          price: food.price,
+          imageUrl: food.imageUrl,
+          available: available,
+        ),
+      );
+    } on FirebaseException catch (error) {
+      _showMessage('Could not update item: ${error.message}');
+    }
+  }
+
+  Future<void> _deleteFood(FoodItem food) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Delete menu item?'),
+        content: Text('${food.name} will be removed from the menu.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      await widget.repository.deleteFood(food.id);
+    } on FirebaseException catch (error) {
+      _showMessage('Could not delete item: ${error.message}');
+    }
+  }
+
+  Future<void> _updateOrder(DineOrder order, String status) async {
+    try {
+      await widget.repository.updateOrderStatus(order.id, status);
+    } on FirebaseException catch (error) {
+      _showMessage('Could not update order: ${error.message}');
+    }
+  }
+
+  String? _required(String? value) =>
+      value == null || value.trim().isEmpty ? 'This field is required.' : null;
+
+  void _showMessage(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+  }
+}
+
+class _AdminOrderCard extends StatelessWidget {
+  const _AdminOrderCard({
+    required this.order,
+    required this.onStatus,
+    required this.onReceipt,
+  });
+
+  final DineOrder order;
+  final ValueChanged<String> onStatus;
+  final VoidCallback onReceipt;
+
+  @override
+  Widget build(BuildContext context) {
+    final nextStatus = switch (order.status) {
+      'Pending' => 'Accept order',
+      'Accepted' => 'Start preparing',
+      'Preparing' => 'Mark ready',
+      'Ready' => 'Complete order',
+      _ => null,
+    };
+    return Card(
+      margin: const EdgeInsets.only(bottom: 10),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    order.customerName,
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+                OrderStatusChip(status: order.status),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text('${order.restaurant} • ${order.paymentMethod}'),
+            const SizedBox(height: 4),
+            Text(
+              order.items
+                  .map((item) => '${item.quantity} x ${item.name}')
+                  .join(', '),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'PHP ${order.total.toStringAsFixed(2)}',
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+                TextButton.icon(
+                  onPressed: onReceipt,
+                  icon: const Icon(Icons.receipt_outlined),
+                  label: const Text('Receipt'),
+                ),
+              ],
+            ),
+            if (order.status == 'Pending')
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => onStatus('Rejected'),
+                      child: const Text('Reject'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: FilledButton(
+                      onPressed: () => onStatus('Accepted'),
+                      child: const Text('Accept'),
+                    ),
+                  ),
+                ],
+              )
+            else if (nextStatus != null)
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  onPressed: () => onStatus(switch (order.status) {
+                    'Accepted' => 'Preparing',
+                    'Preparing' => 'Ready',
+                    'Ready' => 'Completed',
+                    _ => order.status,
+                  }),
+                  child: Text(nextStatus),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MetricCard extends StatelessWidget {
+  const _MetricCard({
+    required this.label,
+    required this.value,
+    this.icon = Icons.insights_outlined,
+  });
+
+  final String label;
+  final String value;
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) => Card(
+    child: Padding(
+      padding: const EdgeInsets.all(17),
+      child: Row(
+        children: [
+          Icon(icon, size: 26, color: olive),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label, style: Theme.of(context).textTheme.bodyMedium),
+                const SizedBox(height: 3),
+                Text(
+                  value,
+                  style: Theme.of(context).textTheme.titleLarge
+                      ?.copyWith(fontWeight: FontWeight.w800, color: ink),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+class _EmptyPanel extends StatelessWidget {
+  const _EmptyPanel({required this.title, required this.message});
+
+  final String title;
+  final String message;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.all(30),
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const Icon(Icons.inbox_outlined, color: olive, size: 40),
+        const SizedBox(height: 10),
+        Text(
+          title,
+          style: Theme.of(context).textTheme.titleMedium
+              ?.copyWith(fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: 5),
+        Text(message, textAlign: TextAlign.center),
+      ],
+    ),
+  );
+}
+
+class _ErrorPanel extends StatelessWidget {
+  const _ErrorPanel(this.message);
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) => Center(
+    child: Padding(
+      padding: const EdgeInsets.all(24),
+      child: Text(message, textAlign: TextAlign.center),
+    ),
+  );
+}
