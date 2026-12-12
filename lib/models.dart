@@ -94,6 +94,7 @@ class DineOrder {
     required this.id,
     required this.customerId,
     required this.customerName,
+    required this.customerEmail,
     required this.items,
     required this.restaurant,
     required this.paymentMethod,
@@ -105,6 +106,7 @@ class DineOrder {
   final String id;
   final String customerId;
   final String customerName;
+  final String customerEmail;
   final List<OrderLine> items;
   final String restaurant;
   final String paymentMethod;
@@ -121,6 +123,7 @@ class DineOrder {
       id: document.id,
       customerId: data['customerId'] as String? ?? '',
       customerName: data['customerName'] as String? ?? 'Customer',
+      customerEmail: data['customerEmail'] as String? ?? '',
       items: ((data['items'] as List<dynamic>?) ?? const [])
           .whereType<Map<String, dynamic>>()
           .map(OrderLine.fromMap)

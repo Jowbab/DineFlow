@@ -26,6 +26,7 @@ class _AuthScreenState extends State<AuthScreen> {
   bool _isRegistering = false;
   bool _isAdminLogin = false;
   bool _isBusy = false;
+  bool _obscurePassword = true;
   String? _error;
 
   @override
@@ -63,7 +64,10 @@ class _AuthScreenState extends State<AuthScreen> {
         );
         if (_isAdminLogin && !await repository.isAdmin(user.uid)) {
           await repository.signOut();
-          throw StateError('This account does not have administrator access.');
+          throw StateError(
+            'This account is not authorized as an administrator. '
+            'Create a Firestore document at admins/${user.uid}, then sign in again.',
+          );
         }
         if (_isAdminLogin) widget.onAdminAuthenticated?.call(user);
       }
@@ -160,16 +164,31 @@ class _AuthScreenState extends State<AuthScreen> {
                     const SizedBox(height: 12),
                     TextFormField(
                       controller: _passwordController,
-                      obscureText: true,
+                      obscureText: _obscurePassword,
                       autofillHints: [
                         _isRegistering
                             ? AutofillHints.newPassword
                             : AutofillHints.password,
                       ],
-                      decoration: const InputDecoration(
-                        labelText: 'Password',
-                        prefixIcon: Icon(Icons.lock_outline),
-                      ),
+                      decoration:
+                          const InputDecoration(
+                            labelText: 'Password',
+                            prefixIcon: Icon(Icons.lock_outline),
+                          ).copyWith(
+                            suffixIcon: IconButton(
+                              tooltip: _obscurePassword
+                                  ? 'Show password'
+                                  : 'Hide password',
+                              onPressed: () => setState(
+                                () => _obscurePassword = !_obscurePassword,
+                              ),
+                              icon: Icon(
+                                _obscurePassword
+                                    ? Icons.visibility_outlined
+                                    : Icons.visibility_off_outlined,
+                              ),
+                            ),
+                          ),
                       validator: (value) => value == null || value.length < 6
                           ? 'Use at least 6 characters.'
                           : null,
