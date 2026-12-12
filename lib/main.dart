@@ -1,3 +1,4 @@
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
@@ -136,35 +137,59 @@ class _SplashScreenState extends State<_SplashScreen> {
   }
 }
 
-class AuthGate extends StatelessWidget {
+class AuthGate extends StatefulWidget {
   const AuthGate({super.key});
 
   @override
+  State<AuthGate> createState() => _AuthGateState();
+}
+
+class _AuthGateState extends State<AuthGate> {
+  final DineFlowRepository _repository = DineFlowRepository();
+  String? _verifiedAdminUid;
+  bool _hasSeenAuthenticatedUser = false;
+
+  void _onAdminAuthenticated(User user) {
+    if (mounted) {
+      setState(() => _verifiedAdminUid = user.uid);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final repository = DineFlowRepository();
     return StreamBuilder(
-      stream: repository.authStateChanges,
+      stream: _repository.authStateChanges,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const _LoadingScreen();
         }
         final user = snapshot.data;
-        if (user == null) return const AuthScreen();
+        if (user == null) {
+          if (_hasSeenAuthenticatedUser) {
+            _verifiedAdminUid = null;
+            _hasSeenAuthenticatedUser = false;
+          }
+          return AuthScreen(onAdminAuthenticated: _onAdminAuthenticated);
+        }
+        _hasSeenAuthenticatedUser = true;
+        if (_verifiedAdminUid == user.uid) {
+          return AdminHome(repository: _repository, user: user);
+        }
         return StreamBuilder<bool>(
-          stream: repository.watchAdminAccess(user.uid),
+          stream: _repository.watchAdminAccess(user.uid),
           builder: (context, roleSnapshot) {
             if (roleSnapshot.hasError) {
               return _MessageScreen(
                 title: 'Could not verify account access',
                 message: '${roleSnapshot.error}',
-                action: () => repository.signOut(),
+                action: () => _repository.signOut(),
                 actionLabel: 'Sign out',
               );
             }
             if (!roleSnapshot.hasData) return const _LoadingScreen();
             return roleSnapshot.data!
-                ? AdminHome(repository: repository, user: user)
-                : CustomerHome(repository: repository, user: user);
+                ? AdminHome(repository: _repository, user: user)
+                : CustomerHome(repository: _repository, user: user);
           },
         );
       },

@@ -18,8 +18,14 @@ class AdminHome extends StatefulWidget {
 }
 
 class _AdminHomeState extends State<AdminHome> {
-  int _tabIndex = 0;
-  static const _titles = ['Overview', 'Food menu', 'Orders', 'Sales'];
+  int _tabIndex = 2;
+  static const _titles = [
+    'Overview',
+    'Food menu',
+    'Orders',
+    'Sales',
+    'Profile',
+  ];
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -45,7 +51,7 @@ class _AdminHomeState extends State<AdminHome> {
     ),
     body: IndexedStack(
       index: _tabIndex,
-      children: [_overview(), _menu(), _orders(), _sales()],
+      children: [_overview(), _menu(), _orders(), _sales(), _profile()],
     ),
     floatingActionButton: _tabIndex == 1
         ? FloatingActionButton.extended(
@@ -70,6 +76,10 @@ class _AdminHomeState extends State<AdminHome> {
         NavigationDestination(
           icon: Icon(Icons.bar_chart_outlined),
           label: 'Sales',
+        ),
+        NavigationDestination(
+          icon: Icon(Icons.person_outline),
+          label: 'Profile',
         ),
       ],
     ),
@@ -324,6 +334,70 @@ class _AdminHomeState extends State<AdminHome> {
         ],
       );
     },
+  );
+
+  Widget _profile() => ListView(
+    padding: const EdgeInsets.all(24),
+    children: [
+      const SizedBox(height: 28),
+      CircleAvatar(
+        radius: 42,
+        backgroundColor: const Color(0xFFE9EDDF),
+        child: Text(
+          (widget.user.displayName?.isNotEmpty ?? false)
+              ? widget.user.displayName![0].toUpperCase()
+              : 'A',
+          style: const TextStyle(
+            fontSize: 30,
+            color: olive,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ),
+      const SizedBox(height: 14),
+      Text(
+        widget.user.displayName ?? 'Administrator',
+        textAlign: TextAlign.center,
+        style: Theme.of(context).textTheme.titleLarge
+            ?.copyWith(fontWeight: FontWeight.w700),
+      ),
+      const SizedBox(height: 4),
+      Text(
+        widget.user.email ?? '',
+        textAlign: TextAlign.center,
+        style: Theme.of(context).textTheme.bodyMedium,
+      ),
+      const SizedBox(height: 12),
+      Center(
+        child: Chip(
+          avatar: const Icon(
+            Icons.admin_panel_settings,
+            color: Colors.white,
+            size: 18,
+          ),
+          label: const Text(
+            'ADMIN',
+            style: TextStyle(
+              color: Colors.white,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 1,
+            ),
+          ),
+          backgroundColor: olive,
+          side: BorderSide.none,
+        ),
+      ),
+      const SizedBox(height: 24),
+      Card(
+        child: ListTile(
+          leading: const Icon(Icons.verified_user_outlined, color: olive),
+          title: const Text('Administrator access'),
+          subtitle: const Text(
+            'You can manage menu items and process customer orders.',
+          ),
+        ),
+      ),
+    ],
   );
 
   Future<void> _editFood([FoodItem? food]) async {

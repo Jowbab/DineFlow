@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -61,7 +63,14 @@ class _CustomerHomeState extends State<CustomerHome> {
         ),
       ),
     );
-    if (ordered == true && mounted) setState(_cart.clear);
+    if (ordered == true && mounted) {
+      setState(() {
+        _cart.clear();
+        _tabIndex = 1;
+      });
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Order placed.')));
+    }
   }
 
   @override
@@ -455,11 +464,13 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   String _paymentMethod = 'Cash';
   bool _isSubmitting = false;
   String? _error;
+  late final String _orderId;
   late final Map<String, int> _quantities;
 
   @override
   void initState() {
     super.initState();
+    _orderId = widget.repository.newOrderId();
     _quantities = {
       for (final entry in widget.entries) entry.food.id: entry.quantity,
     };
@@ -494,18 +505,29 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       _error = null;
     });
     try {
-      final name = await widget.repository.getCustomerName(widget.user);
-      await widget.repository.placeOrder(
-        entries: _entries,
-        restaurant: _entries.first.food.restaurant,
-        paymentMethod: _paymentMethod,
-        customerName: name,
-      );
+      final name = await widget.repository
+          .getCustomerName(widget.user)
+          .timeout(const Duration(seconds: 30));
+      await widget.repository
+          .placeOrder(
+            orderId: _orderId,
+            entries: _entries,
+            restaurant: _entries.first.food.restaurant,
+            paymentMethod: _paymentMethod,
+            customerName: name,
+          )
+          .timeout(const Duration(seconds: 30));
       if (mounted) Navigator.pop(context, true);
     } on FirebaseException catch (error) {
       if (mounted) setState(() => _error = error.message ?? error.code);
     } on StateError catch (error) {
       if (mounted) setState(() => _error = error.message);
+    } on TimeoutException {
+      if (mounted) {
+        setState(
+          () => _error = 'Order confirmation timed out. Check My orders before trying again.',
+        );
+      }
     } finally {
       if (mounted) setState(() => _isSubmitting = false);
     }

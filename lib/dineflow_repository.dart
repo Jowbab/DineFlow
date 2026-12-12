@@ -93,6 +93,8 @@ class DineFlowRepository {
   Stream<List<DineOrder>> watchAllOrders() =>
       _orders.snapshots().map(_ordersFromSnapshot);
 
+  String newOrderId() => _orders.doc().id;
+
   List<DineOrder> _ordersFromSnapshot(
     QuerySnapshot<Map<String, dynamic>> snapshot,
   ) {
@@ -143,6 +145,7 @@ class DineFlowRepository {
   }
 
   Future<void> placeOrder({
+    required String orderId,
     required List<CartEntry> entries,
     required String restaurant,
     required String paymentMethod,
@@ -159,7 +162,7 @@ class DineFlowRepository {
       0,
       (amount, entry) => amount + entry.total,
     );
-    await _orders.add({
+    await _orders.doc(orderId).set({
       'customerId': user.uid,
       'customerName': customerName.trim(),
       'customerEmail': user.email ?? '',

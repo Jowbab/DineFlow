@@ -5,9 +5,14 @@ import 'app_theme.dart';
 import 'dineflow_repository.dart';
 
 class AuthScreen extends StatefulWidget {
-  const AuthScreen({super.key, this.initializationError});
+  const AuthScreen({
+    super.key,
+    this.initializationError,
+    this.onAdminAuthenticated,
+  });
 
   final String? initializationError;
+  final ValueChanged<User>? onAdminAuthenticated;
 
   @override
   State<AuthScreen> createState() => _AuthScreenState();
@@ -60,6 +65,7 @@ class _AuthScreenState extends State<AuthScreen> {
           await repository.signOut();
           throw StateError('This account does not have administrator access.');
         }
+        if (_isAdminLogin) widget.onAdminAuthenticated?.call(user);
       }
     } on FirebaseAuthException catch (error) {
       if (mounted) setState(() => _error = _authError(error));
