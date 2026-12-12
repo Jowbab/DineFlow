@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'app_theme.dart';
 import 'dineflow_repository.dart';
+import 'menu_catalog.dart';
 import 'models.dart';
 import 'order_status_chip.dart';
 import 'receipt.dart';
@@ -68,6 +69,13 @@ class _CustomerHomeState extends State<CustomerHome> {
     final titles = ['Discover', 'My orders', 'Profile'];
     return Scaffold(
       appBar: AppBar(
+        leading: Padding(
+          padding: const EdgeInsets.all(8),
+          child: Image.asset(
+            'assets/images/dineflow_logo.jpeg',
+            fit: BoxFit.contain,
+          ),
+        ),
         title: Text(
           titles[_tabIndex],
           style: const TextStyle(fontWeight: FontWeight.w700),
@@ -125,21 +133,20 @@ class _CustomerHomeState extends State<CustomerHome> {
       if (!snapshot.hasData) {
         return const Center(child: CircularProgressIndicator());
       }
-      final foods = snapshot.data!
-          .where((food) => food.available)
-          .where(
-            (food) => _restaurant == 'All' || food.restaurant == _restaurant,
-          )
-          .where((food) => _category == 'All' || food.category == _category)
-          .where(
-            (food) =>
-                food.name.toLowerCase().contains(_search.toLowerCase()) ||
-                food.description.toLowerCase().contains(_search.toLowerCase()),
-          )
-          .toList();
+      final menu = mergeBuiltInMenuItems(snapshot.data!);
+      final foods = filterMenuItems(
+        foods: menu,
+        restaurant: _restaurant,
+        category: _category,
+        search: _search,
+      );
       final categories = {
         'All',
-        ...snapshot.data!.map((food) => food.category),
+        ...menu
+            .where(
+              (food) => _restaurant == 'All' || food.restaurant == _restaurant,
+            )
+            .map((food) => food.category),
       }.toList();
       return CustomScrollView(
         slivers: [
@@ -192,7 +199,10 @@ class _CustomerHomeState extends State<CustomerHome> {
                         child: ChoiceChip(
                           label: Text(name),
                           selected: _restaurant == name,
-                          onSelected: (_) => setState(() => _restaurant = name),
+                          onSelected: (_) => setState(() {
+                            _restaurant = name;
+                            _category = 'All';
+                          }),
                         ),
                       );
                     }).toList(),
@@ -267,13 +277,69 @@ class _CustomerHomeState extends State<CustomerHome> {
         padding: const EdgeInsets.all(16),
         itemCount: snapshot.data!.length,
         separatorBuilder: (context, index) => const SizedBox(height: 12),
-        itemBuilder: (context, index) => _OrderCard(
-          order: snapshot.data![index],
-          onReceipt: () => downloadReceipt(context, snapshot.data![index]),
-        ),
+        itemBuilder: (context, index) {
+          final order = snapshot.data![index];
+          return _OrderCard(
+            order: order,
+            onReceipt: () => downloadReceipt(context, order),
+            onEdit: order.status == 'Pending' ? () => _editOrder(order) : null,
+            onDelete: order.status == 'Pending'
+                ? () => _deleteOrder(order)
+                : null,
+          );
+        },
       );
     },
   );
+
+  Future<void> _editOrder(DineOrder order) async {
+    final edits = await showDialog<_OrderEdits>(
+      context: context,
+      builder: (context) => _EditOrderDialog(order: order),
+    );
+    if (edits == null) return;
+    try {
+      await widget.repository.updateCustomerOrder(
+        id: order.id,
+        quantities: edits.quantities,
+        paymentMethod: edits.paymentMethod,
+      );
+      if (mounted) _showMessage('Order updated.');
+    } on FirebaseException catch (error) {
+      if (mounted) _showMessage('Could not update order: ${error.message}');
+    } on StateError catch (error) {
+      if (mounted) _showMessage(error.message);
+    }
+  }
+
+  Future<void> _deleteOrder(DineOrder order) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Delete order?'),
+        content: const Text('This will permanently remove your pending order.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Keep order'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      await widget.repository.deleteCustomerOrder(order.id);
+      if (mounted) _showMessage('Order deleted.');
+    } on FirebaseException catch (error) {
+      if (mounted) _showMessage('Could not delete order: ${error.message}');
+    } on StateError catch (error) {
+      if (mounted) _showMessage(error.message);
+    }
+  }
 
   Widget _profile() => FutureBuilder<String>(
     future: widget.repository.getCustomerName(widget.user),
@@ -591,6 +657,16 @@ class _FoodCard extends StatelessWidget {
                   color: Color(0xFFE9EDDF),
                   child: Icon(Icons.fastfood_outlined, size: 32, color: olive),
                 )
+              : food.imageUrl.startsWith('assets/')
+              ? Image.asset(
+                  food.imageUrl,
+                  fit: BoxFit.cover,
+                  errorBuilder: (context, error, stackTrace) =>
+                      const ColoredBox(
+                        color: Color(0xFFE9EDDF),
+                        child: Icon(Icons.fastfood_outlined, color: olive),
+                      ),
+                )
               : Image.network(
                   food.imageUrl,
                   fit: BoxFit.cover,
@@ -651,10 +727,17 @@ class _FoodCard extends StatelessWidget {
 }
 
 class _OrderCard extends StatelessWidget {
-  const _OrderCard({required this.order, required this.onReceipt});
+  const _OrderCard({
+    required this.order,
+    required this.onReceipt,
+    this.onEdit,
+    this.onDelete,
+  });
 
   final DineOrder order;
   final VoidCallback onReceipt;
+  final VoidCallback? onEdit;
+  final VoidCallback? onDelete;
 
   @override
   Widget build(BuildContext context) => Card(
@@ -695,11 +778,141 @@ class _OrderCard extends StatelessWidget {
               ),
             ],
           ),
+          if (onEdit != null || onDelete != null)
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                TextButton.icon(
+                  onPressed: onEdit,
+                  icon: const Icon(Icons.edit_outlined),
+                  label: const Text('Edit'),
+                ),
+                TextButton.icon(
+                  onPressed: onDelete,
+                  icon: const Icon(Icons.delete_outline),
+                  label: const Text('Delete'),
+                ),
+              ],
+            ),
           _OrderProgress(status: order.status),
         ],
       ),
     ),
   );
+}
+
+class _OrderEdits {
+  const _OrderEdits({required this.quantities, required this.paymentMethod});
+
+  final List<int> quantities;
+  final String paymentMethod;
+}
+
+class _EditOrderDialog extends StatelessWidget {
+  const _EditOrderDialog({required this.order});
+
+  final DineOrder order;
+
+  @override
+  Widget build(BuildContext context) {
+    final quantities = order.items.map((item) => item.quantity).toList();
+    var paymentMethod = order.paymentMethod;
+    return StatefulBuilder(
+      builder: (context, setDialogState) {
+        final total = List.generate(
+          order.items.length,
+          (index) => order.items[index].unitPrice * quantities[index],
+        ).fold<double>(0, (sum, lineTotal) => sum + lineTotal);
+        final hasItems = quantities.any((quantity) => quantity > 0);
+        return AlertDialog(
+          title: const Text('Edit pending order'),
+          content: SizedBox(
+            width: 440,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (var index = 0; index < order.items.length; index++)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(order.items[index].name),
+                      subtitle: Text(
+                        'PHP ${order.items[index].unitPrice.toStringAsFixed(2)} each',
+                      ),
+                      leading: IconButton(
+                        tooltip: 'Remove one',
+                        onPressed: quantities[index] == 0
+                            ? null
+                            : () => setDialogState(() => quantities[index]--),
+                        icon: const Icon(Icons.remove_circle_outline),
+                      ),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text('${quantities[index]}'),
+                          IconButton(
+                            tooltip: 'Add one',
+                            onPressed: () =>
+                                setDialogState(() => quantities[index]++),
+                            icon: const Icon(Icons.add_circle_outline),
+                          ),
+                        ],
+                      ),
+                    ),
+                  const SizedBox(height: 8),
+                  DropdownButtonFormField<String>(
+                    initialValue: paymentMethod,
+                    decoration: const InputDecoration(
+                      labelText: 'Payment method',
+                    ),
+                    items: const [
+                      DropdownMenuItem(value: 'Cash', child: Text('Cash')),
+                      DropdownMenuItem(value: 'Card', child: Text('Card')),
+                      DropdownMenuItem(
+                        value: 'E-wallet',
+                        child: Text('E-wallet'),
+                      ),
+                    ],
+                    onChanged: (value) {
+                      if (value != null) {
+                        setDialogState(() => paymentMethod = value);
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: Text(
+                      'Total: PHP ${total.toStringAsFixed(2)}',
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: hasItems
+                  ? () => Navigator.pop(
+                      context,
+                      _OrderEdits(
+                        quantities: quantities,
+                        paymentMethod: paymentMethod,
+                      ),
+                    )
+                  : null,
+              child: const Text('Save changes'),
+            ),
+          ],
+        );
+      },
+    );
+  }
 }
 
 class _OrderProgress extends StatelessWidget {

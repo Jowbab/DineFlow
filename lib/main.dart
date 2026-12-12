@@ -75,14 +75,63 @@ class DineFlowApp extends StatelessWidget {
         ),
       ),
       home: firebaseInitialized && initializationError == null
-          ? const AuthGate()
-          : AuthScreen(
-              initializationError:
-                  initializationError ??
-                  (FirebaseConfig.isConfigured
-                      ? null
-                      : 'Firebase is not configured. Sign-in and registration are unavailable.'),
+          ? const _SplashScreen(nextScreen: AuthGate())
+          : _SplashScreen(
+              nextScreen: AuthScreen(
+                initializationError:
+                    initializationError ??
+                    (FirebaseConfig.isConfigured
+                        ? null
+                        : 'Firebase is not configured. Sign-in and registration are unavailable.'),
+              ),
             ),
+    );
+  }
+}
+
+class _SplashScreen extends StatefulWidget {
+  const _SplashScreen({required this.nextScreen});
+
+  final Widget nextScreen;
+
+  @override
+  State<_SplashScreen> createState() => _SplashScreenState();
+}
+
+class _SplashScreenState extends State<_SplashScreen> {
+  bool _showDestination = false;
+
+  @override
+  void initState() {
+    super.initState();
+    Future<void>.delayed(const Duration(milliseconds: 1500), () {
+      if (mounted) setState(() => _showDestination = true);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_showDestination) return widget.nextScreen;
+    return Scaffold(
+      body: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Image.asset(
+              'assets/images/dineflow_logo.jpeg',
+              width: 240,
+              height: 240,
+              fit: BoxFit.contain,
+            ),
+            const SizedBox(height: 20),
+            const SizedBox(
+              width: 24,
+              height: 24,
+              child: CircularProgressIndicator(strokeWidth: 2.5),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

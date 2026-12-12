@@ -79,14 +79,33 @@ service cloud.firestore {
         request.resource.data.total > 0 &&
         request.resource.data.createdAt == request.time &&
         request.resource.data.updatedAt == request.time;
-      allow update: if isAdmin() &&
+      allow update: if (
+        isAdmin() &&
         request.resource.data.diff(resource.data).affectedKeys()
           .hasOnly(['status', 'updatedAt']) &&
         request.resource.data.status in [
           'Pending', 'Accepted', 'Rejected', 'Preparing', 'Ready', 'Completed'
         ] &&
-        request.resource.data.updatedAt == request.time;
-      allow delete: if false;
+        request.resource.data.updatedAt == request.time
+      ) || (
+        signedIn() &&
+        resource.data.customerId == request.auth.uid &&
+        resource.data.status == 'Pending' &&
+        request.resource.data.status == resource.data.status &&
+        request.resource.data.customerId == resource.data.customerId &&
+        request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['items', 'total', 'paymentMethod', 'updatedAt']) &&
+        request.resource.data.items is list &&
+        request.resource.data.items.size() > 0 &&
+        request.resource.data.items.size() <= 30 &&
+        request.resource.data.paymentMethod in ['Cash', 'Card', 'E-wallet'] &&
+        request.resource.data.total is number &&
+        request.resource.data.total > 0 &&
+        request.resource.data.updatedAt == request.time
+      );
+      allow delete: if signedIn() &&
+        resource.data.customerId == request.auth.uid &&
+        resource.data.status == 'Pending';
     }
   }
 }

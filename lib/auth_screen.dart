@@ -98,8 +98,12 @@ class _AuthScreenState extends State<AuthScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const Icon(Icons.restaurant_menu, color: olive, size: 42),
-                    const SizedBox(height: 10),
+                    Image.asset(
+                      'assets/images/dineflow_logo.jpeg',
+                      height: 180,
+                      fit: BoxFit.contain,
+                    ),
+                    const SizedBox(height: 4),
                     Text(
                       'DineFlow',
                       textAlign: TextAlign.center,

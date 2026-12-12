@@ -189,4 +189,66 @@ class DineFlowRepository {
       'updatedAt': FieldValue.serverTimestamp(),
     });
   }
+
+  Future<void> updateCustomerOrder({
+    required String id,
+    required List<int> quantities,
+    required String paymentMethod,
+  }) async {
+    final user = _auth.currentUser;
+    if (user == null) throw StateError('Sign in before editing an order.');
+    if (!['Cash', 'Card', 'E-wallet'].contains(paymentMethod)) {
+      throw StateError('Choose a valid payment method.');
+    }
+
+    final document = await _orders.doc(id).get();
+    final data = document.data();
+    if (data == null || data['customerId'] != user.uid) {
+      throw StateError('This order is not available to your account.');
+    }
+    if (data['status'] != 'Pending') {
+      throw StateError('Only pending orders can be edited.');
+    }
+
+    final storedItems = (data['items'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .toList();
+    if (storedItems.length != quantities.length ||
+        quantities.any((quantity) => quantity < 0)) {
+      throw StateError('The order items could not be updated.');
+    }
+
+    final items = <Map<String, dynamic>>[];
+    var total = 0.0;
+    for (var index = 0; index < storedItems.length; index++) {
+      final quantity = quantities[index];
+      if (quantity == 0) continue;
+      final item = {...storedItems[index], 'quantity': quantity};
+      items.add(item);
+      total += ((item['unitPrice'] as num?)?.toDouble() ?? 0) * quantity;
+    }
+    if (items.isEmpty) throw StateError('An order must contain an item.');
+
+    await _orders.doc(id).update({
+      'items': items,
+      'total': total,
+      'paymentMethod': paymentMethod,
+      'updatedAt': FieldValue.serverTimestamp(),
+    });
+  }
+
+  Future<void> deleteCustomerOrder(String id) async {
+    final user = _auth.currentUser;
+    if (user == null) throw StateError('Sign in before deleting an order.');
+
+    final document = await _orders.doc(id).get();
+    final data = document.data();
+    if (data == null || data['customerId'] != user.uid) {
+      throw StateError('This order is not available to your account.');
+    }
+    if (data['status'] != 'Pending') {
+      throw StateError('Only pending orders can be deleted.');
+    }
+    await _orders.doc(id).delete();
+  }
 }

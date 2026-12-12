@@ -24,6 +24,13 @@ class _AdminHomeState extends State<AdminHome> {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
+      leading: Padding(
+        padding: const EdgeInsets.all(8),
+        child: Image.asset(
+          'assets/images/dineflow_logo.jpeg',
+          fit: BoxFit.contain,
+        ),
+      ),
       title: Text(
         _titles[_tabIndex],
         style: const TextStyle(fontWeight: FontWeight.w700),

@@ -3,10 +3,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:dineflow/main.dart';
 
 void main() {
-  testWidgets('opens directly to login and registration before configuration', (
+  testWidgets('shows splash before login and registration without Firebase', (
     WidgetTester tester,
   ) async {
     await tester.pumpWidget(const DineFlowApp());
+
+    expect(find.text('Sign in'), findsNothing);
+    await tester.pump(const Duration(milliseconds: 1500));
+    await tester.pump();
 
     expect(find.text('Sign in'), findsOneWidget);
     expect(find.text('New here? Create an account'), findsOneWidget);
