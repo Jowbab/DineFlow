@@ -23,6 +23,7 @@ class CustomerHome extends StatefulWidget {
 class _CustomerHomeState extends State<CustomerHome> {
   final Map<String, CartEntry> _cart = {};
   int _tabIndex = 0;
+  bool _isOrderPending = false;
   String _restaurant = 'All';
   String _category = 'All';
   String _search = '';
@@ -31,6 +32,10 @@ class _CustomerHomeState extends State<CustomerHome> {
       _cart.values.fold(0, (total, entry) => total + entry.quantity);
 
   void _addToCart(FoodItem food) {
+    if (_isOrderPending) {
+      _showMessage('Wait for your current order to be confirmed first.');
+      return;
+    }
     final otherRestaurant = _cart.values.any(
       (entry) => entry.food.restaurant != food.restaurant,
     );
@@ -53,8 +58,8 @@ class _CustomerHomeState extends State<CustomerHome> {
   }
 
   Future<void> _openCheckout() async {
-    if (_cart.isEmpty) return;
-    final ordered = await Navigator.of(context).push<bool>(
+    if (_cart.isEmpty || _isOrderPending) return;
+    final submission = await Navigator.of(context).push<OrderSubmission>(
       MaterialPageRoute(
         builder: (_) => CheckoutScreen(
           repository: widget.repository,
@@ -63,14 +68,31 @@ class _CustomerHomeState extends State<CustomerHome> {
         ),
       ),
     );
-    if (ordered == true && mounted) {
-      setState(() {
-        _cart.clear();
-        _tabIndex = 1;
-      });
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Order placed.')));
-    }
+    if (submission == null || !mounted) return;
+    setState(() {
+      _isOrderPending = true;
+      _tabIndex = 1;
+    });
+    _showMessage('Order submitted; waiting for server confirmation.');
+    unawaited(
+      submission.serverConfirmation.then<void>(
+        (_) {
+          if (!mounted) return;
+          setState(() {
+            _cart.clear();
+            _isOrderPending = false;
+          });
+          _showMessage('Order confirmed.');
+        },
+        onError: (Object error, StackTrace stackTrace) {
+          if (!mounted) return;
+          setState(() => _isOrderPending = false);
+          _showMessage(
+            'Order could not be confirmed: $error. Your cart is saved.',
+          );
+        },
+      ),
+    );
   }
 
   @override
@@ -98,7 +120,7 @@ class _CustomerHomeState extends State<CustomerHome> {
                 label: Text('$_cartCount'),
                 child: IconButton(
                   tooltip: 'Open cart',
-                  onPressed: _openCheckout,
+                  onPressed: _isOrderPending ? null : _openCheckout,
                   icon: const Icon(Icons.shopping_bag_outlined),
                 ),
               ),
@@ -505,29 +527,21 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       _error = null;
     });
     try {
-      final name = await widget.repository
-          .getCustomerName(widget.user)
-          .timeout(const Duration(seconds: 30));
-      await widget.repository
-          .placeOrder(
-            orderId: _orderId,
-            entries: _entries,
-            restaurant: _entries.first.food.restaurant,
-            paymentMethod: _paymentMethod,
-            customerName: name,
-          )
-          .timeout(const Duration(seconds: 30));
-      if (mounted) Navigator.pop(context, true);
+      final name = widget.user.displayName?.trim().isNotEmpty == true
+          ? widget.user.displayName!.trim()
+          : widget.user.email ?? 'Customer';
+      final submission = await widget.repository.placeOrder(
+        orderId: _orderId,
+        entries: _entries,
+        restaurant: _entries.first.food.restaurant,
+        paymentMethod: _paymentMethod,
+        customerName: name,
+      );
+      if (mounted) Navigator.pop(context, submission);
     } on FirebaseException catch (error) {
       if (mounted) setState(() => _error = error.message ?? error.code);
     } on StateError catch (error) {
       if (mounted) setState(() => _error = error.message);
-    } on TimeoutException {
-      if (mounted) {
-        setState(
-          () => _error = 'Order confirmation timed out. Check My orders before trying again.',
-        );
-      }
     } finally {
       if (mounted) setState(() => _isSubmitting = false);
     }

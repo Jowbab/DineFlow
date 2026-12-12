@@ -1,7 +1,13 @@
+import 'dart:async';
+import 'dart:typed_data';
+
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/services.dart' show PlatformException;
+import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'app_theme.dart';
+import 'admin_orders_page.dart';
 import 'dineflow_repository.dart';
 import 'models.dart';
 import 'order_status_chip.dart';
@@ -18,7 +24,7 @@ class AdminHome extends StatefulWidget {
 }
 
 class _AdminHomeState extends State<AdminHome> {
-  int _tabIndex = 2;
+  int _tabIndex = 0;
   static const _titles = [
     'Overview',
     'Food menu',
@@ -51,7 +57,7 @@ class _AdminHomeState extends State<AdminHome> {
     ),
     body: IndexedStack(
       index: _tabIndex,
-      children: [_overview(), _menu(), _orders(), _sales(), _profile()],
+      children: [_overview(), _menu(), const SizedBox(), _sales(), _profile()],
     ),
     floatingActionButton: _tabIndex == 1
         ? FloatingActionButton.extended(
@@ -62,7 +68,17 @@ class _AdminHomeState extends State<AdminHome> {
         : null,
     bottomNavigationBar: NavigationBar(
       selectedIndex: _tabIndex,
-      onDestinationSelected: (index) => setState(() => _tabIndex = index),
+      onDestinationSelected: (index) {
+        if (index == 2) {
+          Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => AdminOrdersPage(repository: widget.repository),
+            ),
+          );
+          return;
+        }
+        setState(() => _tabIndex = index);
+      },
       destinations: const [
         NavigationDestination(
           icon: Icon(Icons.space_dashboard_outlined),
@@ -138,9 +154,17 @@ class _AdminHomeState extends State<AdminHome> {
           ),
           const SizedBox(height: 18),
           Text(
-            'Recent orders',
+            'All customer orders',
             style: Theme.of(context).textTheme.titleMedium
                 ?.copyWith(fontWeight: FontWeight.w700),
+          ),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              onPressed: _openOrders,
+              icon: const Icon(Icons.open_in_new),
+              label: const Text('Manage all orders'),
+            ),
           ),
           const SizedBox(height: 8),
           if (orders.isEmpty)
@@ -149,15 +173,13 @@ class _AdminHomeState extends State<AdminHome> {
               message: 'New customer orders will show up here.',
             )
           else
-            ...orders
-                .take(4)
-                .map(
-                  (order) => _AdminOrderCard(
-                    order: order,
-                    onStatus: (status) => _updateOrder(order, status),
-                    onReceipt: () => downloadReceipt(context, order),
-                  ),
-                ),
+            ...orders.map(
+              (order) => _AdminOrderCard(
+                order: order,
+                onStatus: (status) => _updateOrder(order, status),
+                onReceipt: () => downloadReceipt(context, order),
+              ),
+            ),
         ],
       );
     },
@@ -241,34 +263,6 @@ class _AdminHomeState extends State<AdminHome> {
             ),
           ),
         ],
-      );
-    },
-  );
-
-  Widget _orders() => StreamBuilder<List<DineOrder>>(
-    stream: widget.repository.watchAllOrders(),
-    builder: (context, snapshot) {
-      if (snapshot.hasError) return _ErrorPanel('${snapshot.error}');
-      if (!snapshot.hasData) {
-        return const Center(child: CircularProgressIndicator());
-      }
-      if (snapshot.data!.isEmpty) {
-        return const _EmptyPanel(
-          title: 'No customer orders',
-          message: 'Orders will appear in this list as customers check out.',
-        );
-      }
-      return ListView(
-        padding: const EdgeInsets.all(16),
-        children: snapshot.data!
-            .map(
-              (order) => _AdminOrderCard(
-                order: order,
-                onStatus: (status) => _updateOrder(order, status),
-                onReceipt: () => downloadReceipt(context, order),
-              ),
-            )
-            .toList(),
       );
     },
   );
@@ -406,10 +400,12 @@ class _AdminHomeState extends State<AdminHome> {
     final price = TextEditingController(text: food?.price.toString() ?? '');
     final image = TextEditingController(text: food?.imageUrl ?? '');
     final category = TextEditingController(text: food?.category ?? '');
+    Uint8List? imageBytes;
+    String? imageContentType;
     var restaurant = food?.restaurant ?? restaurants.first;
     var available = food?.available ?? true;
     final formKey = GlobalKey<FormState>();
-    final result = await showDialog<FoodItem>(
+    final result = await showDialog<_FoodEditResult>(
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
@@ -481,6 +477,63 @@ class _AdminHomeState extends State<AdminHome> {
                       keyboardType: TextInputType.url,
                       decoration: const InputDecoration(
                         labelText: 'Image URL (optional)',
+                        helperText: 'A gallery image will replace this URL.',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    if (imageBytes != null || image.text.trim().isNotEmpty)
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(12),
+                        child: SizedBox(
+                          width: double.infinity,
+                          height: 150,
+                          child: imageBytes != null
+                              ? Image.memory(imageBytes!, fit: BoxFit.cover)
+                              : Image.network(
+                                  image.text.trim(),
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (context, error, stackTrace) =>
+                                      const Center(
+                                        child: Icon(
+                                          Icons.broken_image_outlined,
+                                        ),
+                                      ),
+                                ),
+                        ),
+                      ),
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        try {
+                          final selected = await ImagePicker().pickImage(
+                            source: ImageSource.gallery,
+                            imageQuality: 85,
+                            maxWidth: 1600,
+                            maxHeight: 1600,
+                          );
+                          if (selected == null || !context.mounted) return;
+                          final bytes = await selected.readAsBytes();
+                          if (!context.mounted) return;
+                          if (bytes.lengthInBytes > 10 * 1024 * 1024) {
+                            _showMessage('Choose an image 10 MB or smaller.');
+                            return;
+                          }
+                          setDialogState(() {
+                            imageBytes = bytes;
+                            imageContentType =
+                                selected.mimeType ?? 'image/jpeg';
+                          });
+                        } on PlatformException catch (error) {
+                          _showMessage(
+                            'Could not select image: '
+                            '${error.message ?? error.code}',
+                          );
+                        }
+                      },
+                      icon: const Icon(Icons.photo_library_outlined),
+                      label: Text(
+                        imageBytes == null
+                            ? 'Choose image from gallery'
+                            : 'Change selected image',
                       ),
                     ),
                     SwitchListTile(
@@ -505,15 +558,19 @@ class _AdminHomeState extends State<AdminHome> {
                 if (!formKey.currentState!.validate()) return;
                 Navigator.pop(
                   context,
-                  FoodItem(
-                    id: food?.id ?? '',
-                    name: name.text,
-                    restaurant: restaurant,
-                    category: category.text.trim(),
-                    description: description.text,
-                    price: double.parse(price.text),
-                    imageUrl: image.text,
-                    available: available,
+                  _FoodEditResult(
+                    food: FoodItem(
+                      id: food?.id ?? '',
+                      name: name.text,
+                      restaurant: restaurant,
+                      category: category.text.trim(),
+                      description: description.text,
+                      price: double.parse(price.text),
+                      imageUrl: image.text,
+                      available: available,
+                    ),
+                    imageBytes: imageBytes,
+                    imageContentType: imageContentType,
                   ),
                 );
               },
@@ -529,13 +586,48 @@ class _AdminHomeState extends State<AdminHome> {
     image.dispose();
     category.dispose();
     if (result == null) return;
+    if (!mounted) return;
+    unawaited(
+      showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => const AlertDialog(
+          content: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox(
+                width: 22,
+                height: 22,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+              SizedBox(width: 14),
+              Text('Saving menu item...'),
+            ],
+          ),
+        ),
+      ),
+    );
+    String? saveError;
     try {
-      await widget.repository.saveFood(result);
-      if (result.category.isNotEmpty) {
-        await widget.repository.saveCategory(result.category);
+      await widget.repository.saveFood(
+        result.food,
+        imageBytes: result.imageBytes,
+        imageContentType: result.imageContentType,
+      );
+      if (result.food.category.isNotEmpty) {
+        await widget.repository.saveCategory(result.food.category);
       }
     } on FirebaseException catch (error) {
-      _showMessage('Could not save menu item: ${error.message}');
+      saveError = 'Could not save menu item: ${error.message ?? error.code}';
+    } on StateError catch (error) {
+      saveError = error.message;
+    } finally {
+      if (mounted) Navigator.of(context, rootNavigator: true).pop();
+    }
+    if (saveError != null) {
+      _showMessage(saveError);
+    } else {
+      _showMessage('Menu item saved.');
     }
   }
 
@@ -708,6 +800,14 @@ class _AdminHomeState extends State<AdminHome> {
     }
   }
 
+  void _openOrders() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => AdminOrdersPage(repository: widget.repository),
+      ),
+    );
+  }
+
   String? _required(String? value) =>
       value == null || value.trim().isEmpty ? 'This field is required.' : null;
 
@@ -756,6 +856,9 @@ class _AdminOrderCard extends StatelessWidget {
                 OrderStatusChip(status: order.status),
               ],
             ),
+            const SizedBox(height: 4),
+            if (order.customerEmail.isNotEmpty) Text(order.customerEmail),
+            Text('Order #${order.id}'),
             const SizedBox(height: 4),
             Text('${order.restaurant} • ${order.paymentMethod}'),
             const SizedBox(height: 4),
@@ -895,4 +998,16 @@ class _ErrorPanel extends StatelessWidget {
       child: Text(message, textAlign: TextAlign.center),
     ),
   );
+}
+
+class _FoodEditResult {
+  const _FoodEditResult({
+    required this.food,
+    required this.imageBytes,
+    required this.imageContentType,
+  });
+
+  final FoodItem food;
+  final Uint8List? imageBytes;
+  final String? imageContentType;
 }

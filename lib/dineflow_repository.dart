@@ -1,10 +1,18 @@
+import 'dart:async';
+import 'dart:typed_data';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_storage/firebase_storage.dart';
 
+import 'app_theme.dart';
 import 'firebase_config.dart';
 import 'models.dart';
 
 class DineFlowRepository {
+  static const _bootstrapAdminEmail = 'ym5577696@gmail.com';
+
   DineFlowRepository({FirebaseFirestore? database, FirebaseAuth? auth})
     : _database = database ?? firestore,
       _auth = auth ?? FirebaseAuth.instance;
@@ -12,10 +20,21 @@ class DineFlowRepository {
   final FirebaseFirestore _database;
   final FirebaseAuth _auth;
 
+  FirebaseStorage get _imageStorage {
+    if (Firebase.app().options.storageBucket?.isNotEmpty != true) {
+      throw StateError(
+        'Configure a Firebase Storage bucket before uploading menu images.',
+      );
+    }
+    return FirebaseStorage.instance;
+  }
+
   CollectionReference<Map<String, dynamic>> get _foods =>
       _database.collection('foods');
   CollectionReference<Map<String, dynamic>> get _orders =>
       _database.collection('orders');
+  CollectionReference<Map<String, dynamic>> get _admins =>
+      _database.collection('admins');
 
   Stream<User?> get authStateChanges => _auth.authStateChanges();
 
@@ -52,7 +71,8 @@ class DineFlowRepository {
   }
 
   Future<bool> isAdmin(String uid) async {
-    final admin = await _database.collection('admins').doc(uid).get();
+    if (_isBootstrapAdmin(uid)) return true;
+    final admin = await _admins.doc(uid).get();
     return admin.exists;
   }
 
@@ -74,11 +94,16 @@ class DineFlowRepository {
     }, SetOptions(merge: true));
   }
 
-  Stream<bool> watchAdminAccess(String uid) => _database
-      .collection('admins')
+  Stream<bool> watchAdminAccess(String uid) => _admins
       .doc(uid)
       .snapshots()
-      .map((document) => document.exists);
+      .map((document) => document.exists || _isBootstrapAdmin(uid));
+
+  bool _isBootstrapAdmin(String uid) {
+    final user = _auth.currentUser;
+    return user?.uid == uid &&
+        user?.email?.trim().toLowerCase() == _bootstrapAdminEmail;
+  }
 
   Stream<List<FoodItem>> watchFoods() => _foods
       .orderBy('name')
@@ -107,9 +132,23 @@ class DineFlowRepository {
     return orders;
   }
 
-  Future<void> saveFood(FoodItem food) async {
+  Future<void> saveFood(
+    FoodItem food, {
+    Uint8List? imageBytes,
+    String? imageContentType,
+  }) async {
     final document = food.id.isEmpty ? _foods.doc() : _foods.doc(food.id);
-    await document.set(food.toMap(), SetOptions(merge: true));
+    final data = food.toMap();
+    if (imageBytes != null) {
+      final uploaded = await _imageStorage
+          .ref('menu/${document.id}')
+          .putData(
+            imageBytes,
+            SettableMetadata(contentType: imageContentType ?? 'image/jpeg'),
+          );
+      data['imageUrl'] = await uploaded.ref.getDownloadURL();
+    }
+    await document.set(data, SetOptions(merge: true));
   }
 
   Future<void> deleteFood(String id) => _foods.doc(id).delete();
@@ -144,7 +183,7 @@ class DineFlowRepository {
     await _database.collection('categories').doc(category).delete();
   }
 
-  Future<void> placeOrder({
+  Future<OrderSubmission> placeOrder({
     required String orderId,
     required List<CartEntry> entries,
     required String restaurant,
@@ -158,11 +197,46 @@ class DineFlowRepository {
     if (entries.isEmpty) {
       throw StateError('Your cart is empty.');
     }
+    if (entries.length > 30) {
+      throw StateError('An order can contain at most 30 different items.');
+    }
+    if (!restaurants.contains(restaurant) ||
+        entries.any((entry) => entry.food.restaurant != restaurant)) {
+      throw StateError('Choose items from one valid restaurant.');
+    }
+    if (!const ['Cash', 'Card', 'E-wallet'].contains(paymentMethod)) {
+      throw StateError('Choose a valid payment method.');
+    }
+    if (entries.any((entry) => entry.quantity <= 0 || entry.food.price <= 0)) {
+      throw StateError(
+        'Order quantities and prices must be greater than zero.',
+      );
+    }
     final total = entries.fold<double>(
       0,
       (amount, entry) => amount + entry.total,
     );
-    await _orders.doc(orderId).set({
+    if (total <= 0) {
+      throw StateError('The order total must be greater than zero.');
+    }
+    final document = _orders.doc(orderId);
+    final queuedLocally = Completer<void>();
+    final subscription = document
+        .snapshots(includeMetadataChanges: true)
+        .listen(
+          (snapshot) {
+            if (snapshot.metadata.hasPendingWrites &&
+                !queuedLocally.isCompleted) {
+              queuedLocally.complete();
+            }
+          },
+          onError: (Object error, StackTrace stackTrace) {
+            if (!queuedLocally.isCompleted) {
+              queuedLocally.completeError(error, stackTrace);
+            }
+          },
+        );
+    final confirmation = document.set({
       'customerId': user.uid,
       'customerName': customerName.trim(),
       'customerEmail': user.email ?? '',
@@ -184,6 +258,12 @@ class DineFlowRepository {
       'createdAt': FieldValue.serverTimestamp(),
       'updatedAt': FieldValue.serverTimestamp(),
     });
+    try {
+      await Future.any<void>([queuedLocally.future, confirmation]);
+    } finally {
+      await subscription.cancel();
+    }
+    return OrderSubmission(id: orderId, serverConfirmation: confirmation);
   }
 
   Future<void> updateOrderStatus(String id, String status) async {
@@ -254,4 +334,11 @@ class DineFlowRepository {
     }
     await _orders.doc(id).delete();
   }
+}
+
+class OrderSubmission {
+  const OrderSubmission({required this.id, required this.serverConfirmation});
+
+  final String id;
+  final Future<void> serverConfirmation;
 }

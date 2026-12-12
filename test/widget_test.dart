@@ -1,3 +1,4 @@
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:dineflow/main.dart';
@@ -16,10 +17,22 @@ void main() {
     expect(find.text('New here? Create an account'), findsOneWidget);
     expect(find.text('Connect your Firebase project'), findsNothing);
 
+    expect(
+      tester.widget<EditableText>(find.byType(EditableText).last).obscureText,
+      isTrue,
+    );
+    await tester.tap(find.byTooltip('Show password'));
+    await tester.pump();
+    expect(
+      tester.widget<EditableText>(find.byType(EditableText).last).obscureText,
+      isFalse,
+    );
+
     await tester.tap(find.text('New here? Create an account'));
     await tester.pump();
 
     expect(find.text('Create account'), findsOneWidget);
     expect(find.text('Full name'), findsOneWidget);
+    expect(find.byTooltip('Hide password'), findsOneWidget);
   });
 }
